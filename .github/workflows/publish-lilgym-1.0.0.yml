@@ -1,0 +1,56 @@
+name: Publish LilGym 1.0.0 for Android
+
+on:
+  push:
+    branches: [codex/publish-lilgym-v1.0.0]
+    paths: [.github/workflows/publish-lilgym-1.0.0.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RELEASE_COMMIT: cea1f2e24d081febbbb24d1233f87c69ddd405d0
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      DART_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: cea1f2e24d081febbbb24d1233f87c69ddd405d0
+          persist-credentials: false
+      - name: Install Flutter and Android SDK components
+        run: |
+          cd "$RUNNER_TEMP"
+          archive=flutter_linux_3.44.9-stable.tar.xz
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/$archive" -o "$archive"
+          echo "a9120fa4a01048bdef438ddc3a2d4b7389662ea98a95db86eeaf10382bc4efcb  $archive" | sha256sum -c -
+          tar -xJf "$archive"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+      - name: Analyze, test and build Android
+        run: |
+          flutter pub get
+          flutter analyze --no-pub
+          flutter test --no-pub
+          flutter build apk --no-pub --release --target-platform android-arm,android-arm64
+          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/lilgym-1.0.0.apk"
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v1.0.0 "$RUNNER_TEMP/lilgym-1.0.0.apk" \
+            --target "$RELEASE_COMMIT" --title "LilGym 1.0.0" --notes-file - <<'NOTES'
+          Primeira release do LilGym para Android (ARM, Android 7 ou superior).
+
+          - 59 exercícios pré-cadastrados, com categorias de ombros e core.
+          - Busca por nome combinada com o filtro de grupo muscular.
+          - Cadastro de treinos, registro de séries e histórico local por conta.
+
+          O APK usa a assinatura de distribuição manual da build. Instalações anteriores com uma assinatura diferente não aceitam atualização por cima. O histórico é armazenado no dispositivo.
+
+          As próximas funcionalidades estão em [ROADMAP.md](https://github.com/ericfr1tzenvalle/gym-tracker-app/blob/v1.0.0/ROADMAP.md).
+          NOTES
