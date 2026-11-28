@@ -23,15 +23,17 @@ class ExerciseSelectionPage extends StatefulWidget {
 
 class _ExerciseSelectionPageState extends State<ExerciseSelectionPage> {
   MuscleGroup? _selectedMuscleGroup;
+  String _query = '';
 
   @override
   Widget build(BuildContext context) {
     final allExercises = widget.exerciseController.getAllExercises();
-    final filteredExercises = _selectedMuscleGroup == null
-        ? allExercises
-        : allExercises
-              .where((exercise) => exercise.muscleGroup == _selectedMuscleGroup)
-              .toList();
+    final filteredExercises = allExercises.where((exercise) {
+      final matchesGroup =
+          _selectedMuscleGroup == null ||
+          exercise.muscleGroup == _selectedMuscleGroup;
+      return matchesGroup && exercise.name.toLowerCase().contains(_query);
+    }).toList();
 
     return Scaffold(
       appBar: GlassAppBar(title: const AppLogo()),
@@ -39,7 +41,14 @@ class _ExerciseSelectionPageState extends State<ExerciseSelectionPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Padding(padding: EdgeInsets.all(16), child: SearchBar()),
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: SearchBar(
+                hintText: 'Search exercises',
+                onChanged: (value) =>
+                    setState(() => _query = value.trim().toLowerCase()),
+              ),
+            ),
             SizedBox(height: 12),
             SizedBox(
               height: 30,
@@ -97,106 +106,109 @@ class _ExerciseSelectionPageState extends State<ExerciseSelectionPage> {
               endIndent: 16,
               color: Colors.grey,
             ),
-            Expanded(
-              child: ListView.separated(
-                itemBuilder: (context, index) {
-                  final exercise = filteredExercises[index];
-                  return ListTile(
-                    title: Text(exercise.name),
-                    onTap: () async {
-                      final sets = TextEditingController(text: '3');
-                      final minReps = TextEditingController(text: '8');
-                      final reps = TextEditingController(text: '12');
-                      final result = await showDialog<(int, int, int)>(
-                        context: context,
-                        builder: (dialogContext) => AlertDialog(
-                          title: Text(exercise.name),
-                          content: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Text('Suggested: 3 sets of 8–12 reps'),
-                              TextField(
-                                controller: sets,
-                                keyboardType: TextInputType.number,
-                                decoration: const InputDecoration(
-                                  labelText: 'Sets',
+            if (filteredExercises.isEmpty)
+              const Expanded(child: Center(child: Text('No exercises found.')))
+            else
+              Expanded(
+                child: ListView.separated(
+                  itemBuilder: (context, index) {
+                    final exercise = filteredExercises[index];
+                    return ListTile(
+                      title: Text(exercise.name),
+                      onTap: () async {
+                        final sets = TextEditingController(text: '3');
+                        final minReps = TextEditingController(text: '8');
+                        final reps = TextEditingController(text: '12');
+                        final result = await showDialog<(int, int, int)>(
+                          context: context,
+                          builder: (dialogContext) => AlertDialog(
+                            title: Text(exercise.name),
+                            content: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Text('Suggested: 3 sets of 8–12 reps'),
+                                TextField(
+                                  controller: sets,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Sets',
+                                  ),
                                 ),
+                                TextField(
+                                  controller: minReps,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Minimum reps',
+                                  ),
+                                ),
+                                TextField(
+                                  controller: reps,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Maximum reps',
+                                  ),
+                                ),
+                              ],
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(dialogContext),
+                                child: const Text('Cancel'),
                               ),
-                              TextField(
-                                controller: minReps,
-                                keyboardType: TextInputType.number,
-                                decoration: const InputDecoration(
-                                  labelText: 'Minimum reps',
-                                ),
-                              ),
-                              TextField(
-                                controller: reps,
-                                keyboardType: TextInputType.number,
-                                decoration: const InputDecoration(
-                                  labelText: 'Maximum reps',
-                                ),
+                              FilledButton(
+                                onPressed: () {
+                                  final count = int.tryParse(sets.text);
+                                  final minimum = int.tryParse(minReps.text);
+                                  final repetitions = int.tryParse(reps.text);
+                                  if (count == null ||
+                                      count < 1 ||
+                                      minimum == null ||
+                                      minimum < 1 ||
+                                      repetitions == null ||
+                                      repetitions < minimum) {
+                                    return;
+                                  }
+                                  Navigator.pop(dialogContext, (
+                                    count,
+                                    minimum,
+                                    repetitions,
+                                  ));
+                                },
+                                child: const Text('Add'),
                               ),
                             ],
                           ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(dialogContext),
-                              child: const Text('Cancel'),
+                        );
+                        sets.dispose();
+                        minReps.dispose();
+                        reps.dispose();
+                        if (result == null || !context.mounted) return;
+                        final added = widget.controller.addExerciseToWorkout(
+                          widget.workoutId,
+                          exercise,
+                          plannedSets: result.$1,
+                          plannedMinRepetitions: result.$2,
+                          plannedRepetitions: result.$3,
+                        );
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              added
+                                  ? 'Exercise added to workout.'
+                                  : 'This exercise is already in the workout.',
                             ),
-                            FilledButton(
-                              onPressed: () {
-                                final count = int.tryParse(sets.text);
-                                final minimum = int.tryParse(minReps.text);
-                                final repetitions = int.tryParse(reps.text);
-                                if (count == null ||
-                                    count < 1 ||
-                                    minimum == null ||
-                                    minimum < 1 ||
-                                    repetitions == null ||
-                                    repetitions < minimum) {
-                                  return;
-                                }
-                                Navigator.pop(dialogContext, (
-                                  count,
-                                  minimum,
-                                  repetitions,
-                                ));
-                              },
-                              child: const Text('Add'),
-                            ),
-                          ],
-                        ),
-                      );
-                      sets.dispose();
-                      minReps.dispose();
-                      reps.dispose();
-                      if (result == null || !context.mounted) return;
-                      final added = widget.controller.addExerciseToWorkout(
-                        widget.workoutId,
-                        exercise,
-                        plannedSets: result.$1,
-                        plannedMinRepetitions: result.$2,
-                        plannedRepetitions: result.$3,
-                      );
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text(
-                            added
-                                ? 'Exercise added to workout.'
-                                : 'This exercise is already in the workout.',
                           ),
-                        ),
-                      );
-                      if (added) Navigator.pop(context);
-                    },
-                  );
-                },
-                separatorBuilder: (context, index) {
-                  return const SizedBox(height: 8);
-                },
-                itemCount: filteredExercises.length,
+                        );
+                        if (added) Navigator.pop(context);
+                      },
+                    );
+                  },
+                  separatorBuilder: (context, index) {
+                    return const SizedBox(height: 8);
+                  },
+                  itemCount: filteredExercises.length,
+                ),
               ),
-            ),
           ],
         ),
       ),
