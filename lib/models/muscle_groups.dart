@@ -1,4 +1,4 @@
-enum MuscleGroup { chest, back, arms, legs }
+enum MuscleGroup { chest, back, arms, legs, shoulders, core }
 
 int getAllMuscleGroups() {
   return MuscleGroup.values.length;
