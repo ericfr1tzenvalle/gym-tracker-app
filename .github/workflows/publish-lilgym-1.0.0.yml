@@ -30,7 +30,8 @@ jobs:
           echo "a9120fa4a01048bdef438ddc3a2d4b7389662ea98a95db86eeaf10382bc4efcb  $archive" | sha256sum -c -
           tar -xJf "$archive"
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+          sdkmanager_path=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f -print -quit)
+          "$sdkmanager_path" "ndk;28.2.13676358"
       - name: Analyze, test and build Android
         run: |
           flutter pub get
