@@ -7,6 +7,7 @@ import 'package:gym_tracker_app/pages/workouts_page.dart';
 import 'package:gym_tracker_app/repositories/exercise_repository.dart';
 import 'widgets/app_logo.dart';
 import 'widgets/glass_surface.dart';
+import 'widgets/splash_screen.dart';
 import 'controllers/workout_controller.dart';
 import 'repositories/workout_repository.dart';
 import 'repositories/account_database.dart';
@@ -90,9 +91,7 @@ class _AppShellState extends State<AppShell> {
           );
         }
         if (snapshot.connectionState != ConnectionState.done) {
-          return const Scaffold(
-            body: Center(child: CircularProgressIndicator()),
-          );
+          return const SplashScreen();
         }
         if (_profile == null) return ProfileSetup(onSave: _saveProfile);
         return Scaffold(
