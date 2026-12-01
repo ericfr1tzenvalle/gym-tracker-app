@@ -1,0 +1,88 @@
+name: Validate and publish LilGym 1.0.1 for Android
+
+on:
+  push:
+    branches: [codex/publish-lilgym-v1.0.1]
+    paths: [.github/workflows/publish-lilgym-1.0.1.yml]
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      RELEASE_COMMIT: b946b142eec6a6bc694e8267e0cce9f6de51ade5
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      DART_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: b946b142eec6a6bc694e8267e0cce9f6de51ade5
+          persist-credentials: false
+      - name: Install Flutter and Android SDK components
+        run: |
+          cd "$RUNNER_TEMP"
+          archive=flutter_linux_3.44.9-stable.tar.xz
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/$archive" -o "$archive"
+          echo "a9120fa4a01048bdef438ddc3a2d4b7389662ea98a95db86eeaf10382bc4efcb  $archive" | sha256sum -c -
+          tar -xJf "$archive"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          sdkmanager_path=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f -print -quit)
+          "$sdkmanager_path" "ndk;28.2.13676358"
+      - name: Analyze, test and build Android
+        run: |
+          flutter pub get
+          flutter analyze --no-pub
+          flutter test --no-pub
+          flutter build apk --no-pub --release --target-platform android-arm,android-arm64
+          cp build/app/outputs/flutter-apk/app-release.apk "$RUNNER_TEMP/lilgym-1.0.1.apk"
+      - name: Verify APK version and signing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          build_tools=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f -printf '%h\n' | sort -V | tail -1)
+          apk="$RUNNER_TEMP/lilgym-1.0.1.apk"
+          badging=$("$build_tools/aapt" dump badging "$apk")
+          grep -F "package: name='com.example.gym_tracker' versionCode='3' versionName='1.0.1'" <<< "$badging"
+          "$build_tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/new-certificate.txt"
+          gh release download v1.0.0 --repo "$GITHUB_REPOSITORY" --pattern lilgym-1.0.0.apk --dir "$RUNNER_TEMP"
+          "$build_tools/apksigner" verify --print-certs "$RUNNER_TEMP/lilgym-1.0.0.apk" > "$RUNNER_TEMP/old-certificate.txt"
+          awk -F ': ' '/Signer #1 certificate SHA-256 digest:/ { print $2 }' "$RUNNER_TEMP/new-certificate.txt" > "$RUNNER_TEMP/new-digest.txt"
+          awk -F ': ' '/Signer #1 certificate SHA-256 digest:/ { print $2 }' "$RUNNER_TEMP/old-certificate.txt" > "$RUNNER_TEMP/old-digest.txt"
+          test -s "$RUNNER_TEMP/new-digest.txt"
+          test -s "$RUNNER_TEMP/old-digest.txt"
+          if cmp -s "$RUNNER_TEMP/new-digest.txt" "$RUNNER_TEMP/old-digest.txt"; then
+            echo 'Signing certificate matches v1.0.0.'
+            echo 'same' > "$RUNNER_TEMP/signing-comparison.txt"
+          else
+            echo 'Signing certificate differs from v1.0.0. Android will refuse an in-place update.'
+            echo 'different' > "$RUNNER_TEMP/signing-comparison.txt"
+          fi
+      - name: Wait for the validated source to reach main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in $(seq 1 48); do
+            status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$RELEASE_COMMIT...main" --jq .status)
+            if [ "$status" = ahead ] || [ "$status" = identical ]; then
+              exit 0
+            fi
+            sleep 15
+          done
+          echo 'The validated commit did not reach main in time.' >&2
+          exit 1
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="$RUNNER_TEMP/lilgym-release-notes.md"
+          printf '%s\n' 'Nova tela de abertura com o logo do LilGym durante a inicialização do app.' '' 'APK para Android 7 ou superior.' > "$notes"
+          if [ "$(cat "$RUNNER_TEMP/signing-comparison.txt")" = different ]; then
+            printf '%s\n' '' '**Assinatura Android:** este APK tem uma assinatura diferente da v1.0.0. O Android recusa a instalação por cima. Desinstalar a versão anterior apaga o histórico local desse aparelho.' >> "$notes"
+          fi
+          gh release create v1.0.1 "$RUNNER_TEMP/lilgym-1.0.1.apk" \
+            --repo "$GITHUB_REPOSITORY" --target "$RELEASE_COMMIT" \
+            --title "LilGym 1.0.1" --notes-file "$notes"
