@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import '../core/theme/app_colors.dart';
 
 class AppLogo extends StatelessWidget {
-  const AppLogo({super.key});
+  const AppLogo({super.key, this.fontSize = 28});
+
+  final double fontSize;
 
   @override
   Widget build(BuildContext context) {
-    return const Text.rich(
-      TextSpan(
+    return Text.rich(
+      const TextSpan(
         text: 'Lil',
         children: [
           TextSpan(
@@ -16,7 +18,7 @@ class AppLogo extends StatelessWidget {
           ),
         ],
       ),
-      style: TextStyle(fontFamily: 'Marola', fontSize: 28),
+      style: TextStyle(fontFamily: 'Marola', fontSize: fontSize),
     );
   }
 }
