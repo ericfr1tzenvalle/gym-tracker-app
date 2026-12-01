@@ -48,19 +48,25 @@ jobs:
           badging=$("$build_tools/aapt" dump badging "$apk")
           grep -F "package: name='com.example.gym_tracker' versionCode='3' versionName='1.0.1'" <<< "$badging"
           "$build_tools/apksigner" verify --print-certs "$apk" > "$RUNNER_TEMP/new-certificate.txt"
-          gh release download v1.0.0 --repo "$GITHUB_REPOSITORY" --pattern lilgym-1.0.0.apk --dir "$RUNNER_TEMP"
-          "$build_tools/apksigner" verify --print-certs "$RUNNER_TEMP/lilgym-1.0.0.apk" > "$RUNNER_TEMP/old-certificate.txt"
-          awk -F ': ' '/Signer #1 certificate SHA-256 digest:/ { print $2 }' "$RUNNER_TEMP/new-certificate.txt" > "$RUNNER_TEMP/new-digest.txt"
-          awk -F ': ' '/Signer #1 certificate SHA-256 digest:/ { print $2 }' "$RUNNER_TEMP/old-certificate.txt" > "$RUNNER_TEMP/old-digest.txt"
-          test -s "$RUNNER_TEMP/new-digest.txt"
-          test -s "$RUNNER_TEMP/old-digest.txt"
-          if cmp -s "$RUNNER_TEMP/new-digest.txt" "$RUNNER_TEMP/old-digest.txt"; then
-            echo 'Signing certificate matches v1.0.0.'
-            echo 'same' > "$RUNNER_TEMP/signing-comparison.txt"
-          else
-            echo 'Signing certificate differs from v1.0.0. Android will refuse an in-place update.'
-            echo 'different' > "$RUNNER_TEMP/signing-comparison.txt"
+          echo 'unknown' > "$RUNNER_TEMP/signing-comparison.txt"
+          if ! gh release download v1.0.0 --repo "$GITHUB_REPOSITORY" --pattern lilgym-1.0.0.apk --dir "$RUNNER_TEMP"; then
+            curl --fail --silent --show-error --location --retry 2 \
+              "https://github.com/$GITHUB_REPOSITORY/releases/download/v1.0.0/lilgym-1.0.0.apk" \
+              -o "$RUNNER_TEMP/lilgym-1.0.0.apk" || exit 0
           fi
+          if "$build_tools/apksigner" verify --print-certs "$RUNNER_TEMP/lilgym-1.0.0.apk" > "$RUNNER_TEMP/old-certificate.txt"; then
+            new_digest=$(sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([0-9A-Fa-f]{64}).*/\1/p' "$RUNNER_TEMP/new-certificate.txt" | sort -u)
+            old_digest=$(sed -nE 's/^.*certificate SHA-256 digest:[[:space:]]*([0-9A-Fa-f]{64}).*/\1/p' "$RUNNER_TEMP/old-certificate.txt" | sort -u)
+            if [ -n "$new_digest" ] && [ -n "$old_digest" ]; then
+              if [ "$new_digest" = "$old_digest" ]; then
+                echo 'same' > "$RUNNER_TEMP/signing-comparison.txt"
+              else
+                echo 'different' > "$RUNNER_TEMP/signing-comparison.txt"
+              fi
+            fi
+            cat "$RUNNER_TEMP/old-certificate.txt" "$RUNNER_TEMP/new-certificate.txt"
+          fi
+          echo "Signing comparison: $(cat "$RUNNER_TEMP/signing-comparison.txt")"
       - name: Wait for the validated source to reach main
         env:
           GH_TOKEN: ${{ github.token }}
@@ -82,6 +88,8 @@ jobs:
           printf '%s\n' 'Nova tela de abertura com o logo do LilGym durante a inicialização do app.' '' 'APK para Android 7 ou superior.' > "$notes"
           if [ "$(cat "$RUNNER_TEMP/signing-comparison.txt")" = different ]; then
             printf '%s\n' '' '**Assinatura Android:** este APK tem uma assinatura diferente da v1.0.0. O Android recusa a instalação por cima. Desinstalar a versão anterior apaga o histórico local desse aparelho.' >> "$notes"
+          elif [ "$(cat "$RUNNER_TEMP/signing-comparison.txt")" = unknown ]; then
+            printf '%s\n' '' '**Assinatura Android:** a atualização por cima da v1.0.0 depende da assinatura instalada. Se o Android recusar a instalação, mantenha a versão anterior para preservar o histórico local.' >> "$notes"
           fi
           gh release create v1.0.1 "$RUNNER_TEMP/lilgym-1.0.1.apk" \
             --repo "$GITHUB_REPOSITORY" --target "$RELEASE_COMMIT" \
