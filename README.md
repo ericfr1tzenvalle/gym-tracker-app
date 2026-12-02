@@ -40,7 +40,7 @@ Sign in or create an account online. Workouts and history are stored on the devi
 ```bash
 flutter analyze
 flutter test
-flutter build apk --release --target-platform android-arm,android-arm64
+flutter build apk --debug
 ```
 
-Download the [LilGym APK](release/lilgym-release.apk) or find your local build at `build/app/outputs/flutter-apk/app-release.apk`. It supports ARM Android phones on Android 7 or later.
+Download a published APK from [GitHub Releases](https://github.com/ericfr1tzenvalle/gym-tracker-app/releases). To build a distributable APK, see [Android release signing](docs/android-release-signing.md).
