@@ -5,7 +5,26 @@ plugins {
     id("com.google.gms.google-services")
 }
 
+val releaseKeystore = providers.environmentVariable("LILGYM_KEYSTORE_PATH").orNull
+val releaseStorePassword = providers.environmentVariable("LILGYM_STORE_PASSWORD").orNull
+val releaseKeyAlias = providers.environmentVariable("LILGYM_KEY_ALIAS").orNull
+val releaseKeyPassword = providers.environmentVariable("LILGYM_KEY_PASSWORD").orNull
+val hasReleaseSigning = listOf(
+    releaseKeystore, releaseStorePassword, releaseKeyAlias, releaseKeyPassword,
+).all { !it.isNullOrBlank() }
+
 android {
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(requireNotNull(releaseKeystore))
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
     namespace = "com.example.gym_tracker_app"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
@@ -26,8 +45,15 @@ android {
 
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
+        }
+    }
+}
 
-            signingConfig = signingConfigs.getByName("debug")
+tasks.matching { it.name == "preReleaseBuild" }.configureEach {
+    doFirst {
+        check(hasReleaseSigning) {
+            "LilGym release signing is not configured. See docs/android-release-signing.md."
         }
     }
 }

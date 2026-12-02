@@ -1,0 +1,97 @@
+name: Android signing
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/android-signed-apk.yml'
+      - 'android/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  signed-apk:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      FLUTTER_SUPPRESS_ANALYTICS: 'true'
+      DART_SUPPRESS_ANALYTICS: 'true'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Install Flutter and Android components
+        run: |
+          cd "$RUNNER_TEMP"
+          archive=flutter_linux_3.44.9-stable.tar.xz
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/$archive" -o "$archive"
+          echo "a9120fa4a01048bdef438ddc3a2d4b7389662ea98a95db86eeaf10382bc4efcb  $archive" | sha256sum -c -
+          tar -xJf "$archive"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          sdkmanager_path=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f -print -quit)
+          "$sdkmanager_path" "ndk;28.2.13676358"
+
+      - name: Analyze and test
+        run: |
+          flutter pub get
+          flutter analyze --no-pub
+          flutter test --no-pub
+
+      - name: Build and verify signing
+        env:
+          KEYSTORE_B64: ${{ github.event_name == 'workflow_dispatch' && secrets.LILGYM_KEYSTORE_B64 || '' }}
+          STORE_PASSWORD: ${{ github.event_name == 'workflow_dispatch' && secrets.LILGYM_STORE_PASSWORD || '' }}
+          KEY_ALIAS: ${{ github.event_name == 'workflow_dispatch' && secrets.LILGYM_KEY_ALIAS || '' }}
+          KEY_PASSWORD: ${{ github.event_name == 'workflow_dispatch' && secrets.LILGYM_KEY_PASSWORD || '' }}
+          SIGNER_SHA256: ${{ vars.LILGYM_SIGNER_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          signing_dir=$(mktemp -d "$RUNNER_TEMP/lilgym-signing.XXXXXX")
+          trap 'rm -rf "$signing_dir"' EXIT
+          export LILGYM_KEYSTORE_PATH="$signing_dir/release.jks"
+
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            export LILGYM_STORE_PASSWORD=ci-test-only LILGYM_KEY_PASSWORD=ci-test-only LILGYM_KEY_ALIAS=ci-test
+            keytool -genkeypair -noprompt -storetype JKS -keyalg RSA -keysize 2048 -validity 1 \
+              -dname 'CN=LilGym CI test only' -keystore "$LILGYM_KEYSTORE_PATH" \
+              -storepass:env LILGYM_STORE_PASSWORD -keypass:env LILGYM_KEY_PASSWORD -alias "$LILGYM_KEY_ALIAS"
+            expected=$(keytool -exportcert -keystore "$LILGYM_KEYSTORE_PATH" \
+              -storepass:env LILGYM_STORE_PASSWORD -alias "$LILGYM_KEY_ALIAS" | sha256sum | cut -d ' ' -f 1)
+          else
+            : "${KEYSTORE_B64:?Configure the LILGYM_KEYSTORE_B64 Actions secret}"
+            : "${STORE_PASSWORD:?Configure the LILGYM_STORE_PASSWORD Actions secret}"
+            : "${KEY_ALIAS:?Configure the LILGYM_KEY_ALIAS Actions secret}"
+            : "${KEY_PASSWORD:?Configure the LILGYM_KEY_PASSWORD Actions secret}"
+            : "${SIGNER_SHA256:?Configure the LILGYM_SIGNER_SHA256 Actions variable}"
+            printf '%s' "$KEYSTORE_B64" | base64 --decode > "$LILGYM_KEYSTORE_PATH"
+            export LILGYM_STORE_PASSWORD="$STORE_PASSWORD" LILGYM_KEY_ALIAS="$KEY_ALIAS" LILGYM_KEY_PASSWORD="$KEY_PASSWORD"
+            expected=$(printf '%s' "$SIGNER_SHA256" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')
+          fi
+          unset KEYSTORE_B64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD SIGNER_SHA256
+
+          flutter build apk --no-pub --release --target-platform android-arm,android-arm64
+          apk=build/app/outputs/flutter-apk/app-release.apk
+          build_tools=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -printf '%h\n' | sort -V | tail -1)
+          certs=$("$build_tools/apksigner" verify --print-certs "$apk")
+          mapfile -t digests < <(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64})[[:space:]]*$/\1/p' <<< "$certs" | tr '[:upper:]' '[:lower:]')
+          if [[ ! "$expected" =~ ^[0-9a-f]{64}$ || "${#digests[@]}" != 1 || "${digests[0]:-}" != "$expected" ]]; then
+            echo 'The APK signer does not match the expected release certificate.' >&2
+            exit 1
+          fi
+          badging=$("$build_tools/aapt" dump badging "$apk")
+          grep -F "package: name='com.example.gym_tracker'" <<< "$badging"
+
+      - name: Upload verified APK for manual release
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: lilgym-signed-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 7
