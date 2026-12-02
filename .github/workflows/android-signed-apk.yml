@@ -79,11 +79,12 @@ jobs:
           apk=build/app/outputs/flutter-apk/app-release.apk
           build_tools=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -printf '%h\n' | sort -V | tail -1)
           certs=$("$build_tools/apksigner" verify --print-certs "$apk")
-          mapfile -t digests < <(sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64})[[:space:]]*$/\1/p' <<< "$certs" | tr '[:upper:]' '[:lower:]')
+          mapfile -t digests < <(sed -nE '/^[[:space:]]*Source[[:space:]]+Stamp/Id; s/^.*certificate SHA-256 digest:[[:space:]]*([[:xdigit:]]{64})[[:space:]]*$/\1/Ip' <<< "$certs" | tr '[:upper:]' '[:lower:]' | sort -u)
           if [[ ! "$expected" =~ ^[0-9a-f]{64}$ || "${#digests[@]}" != 1 || "${digests[0]:-}" != "$expected" ]]; then
-            echo 'The APK signer does not match the expected release certificate.' >&2
+            printf 'APK signing certificate mismatch. Expected: %s; found: %s\n' "$expected" "${digests[*]:-(none)}" >&2
             exit 1
           fi
+          printf 'Verified APK signing certificate: %s\n' "${digests[0]}"
           badging=$("$build_tools/aapt" dump badging "$apk")
           grep -F "package: name='com.example.gym_tracker'" <<< "$badging"
 
